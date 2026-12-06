@@ -1,0 +1,72 @@
+# El arnés de PC (Linux, x86 de 32 bits): make -f Makefile.host  ->  dw1_host
+DECOMP ?= ../dw_decomp
+# (los scripts de tools/ usan la misma decompilación)
+export DW_DECOMP := $(abspath $(DECOMP))
+CC  := gcc -m32
+CXX := g++ -m32
+B   := build/host
+SAN ?=
+OPT := -O1 -g -fno-strict-aliasing -fwrapv -fno-pie -ffunction-sections -fdata-sections $(SAN)
+INT := -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int"
+
+# the decompiled code has undefined behaviour the PS1 compiler tolerated: without these, GCC -O2 "proves"
+# impossible ranges and drops code (script_interp.c: black screen after naming the player)
+GAME_SAFE := -fno-tree-vrp -fno-aggressive-loop-optimizations -fno-delete-null-pointer-checks
+GAME_SRC := $(filter-out src/main/_psstart.c,$(shell cat game_sources.txt))
+GAME_CF  := $(OPT) -w -std=gnu99 -fno-builtin $(GAME_SAFE) -fexec-charset=CP932 -finput-charset=UTF-8 \
+            -DLANGUAGE_C -DVERSION_JP -Dmain=game_main -Iinc -Iinc/psyq -D_end=port_end -D_stack_addr=port_stack_addr \
+            -D_stack_size=port_stack_size -I$(DECOMP)/include -I$(DECOMP)/build/jp/psx/generated $(INT) -include port_psx.h
+SHIM_CF  := $(OPT) -Wall -std=gnu11 -Ishim/psyq -idirafter inc/psyq -Iinc $(INT)
+UNAI_CF  := $(OPT) -O2 -w -DREARMED -DUSE_GPULIB=1 -DGPULIB_USE_MMAP=0 -Ipr/include -Ipr/plugins/gpulib -Ipr/frontend -Ipr -Ishim/psyq
+HOST_CF  := $(OPT) -Wall -std=gnu11 -Ishim/psyq
+
+GAME_OBJ := $(patsubst %.c,$(B)/game/%.o,$(GAME_SRC)) $(B)/ui/panel.o $(B)/ui/prueba.o
+SHIM_OBJ := $(patsubst shim/psyq/%.c,$(B)/shim/%.o,$(wildcard shim/psyq/*.c)) $(patsubst snd/%.c,$(B)/snd/%.o,$(wildcard snd/*.c))
+UNAI_OBJ := $(B)/unai/gpu.o $(B)/unai/prim.o $(B)/unai/gpulib_if.o $(B)/unai/old_if.o $(B)/unai/glue.o
+HOST_OBJ := $(B)/host/host.o $(B)/gen/ovl_table_host.o $(B)/gen/esp_records.o
+# dónde carga la PS1 cada overlay (config/jp/<ovl>.yaml): <ovl>_START = port_lowram + (dirección - 0x80000000)
+OVL_AT := btl:52AE0 dget:80800 doo2:70000 dooa:80000 eab:60000 endi:60000 evl:60000 fish:70000 kar:53800 \
+          mov:10000 murd:7C000 std:52AE0 trn:88800 trn2:88800 vs:52AE0
+DEFSYMS := $(foreach o,$(OVL_AT),-Wl,--defsym=$(word 1,$(subst :, ,$(o)))_START=port_lowram+0x$(word 2,$(subst :, ,$(o))))
+
+all: dw1_host
+
+# the PS1 layout of the game's variables (tools/layout_ld.py)
+ld/ovl_host.ld gen/ovl_table_host.c: $(GAME_OBJ) tools/layout_ld.py
+	python3 tools/layout_ld.py host
+$(B)/gen/%.o: gen/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_CF) -c $< -o $@
+
+dw1_host: $(GAME_OBJ) $(SHIM_OBJ) $(UNAI_OBJ) $(HOST_OBJ) ld/ovl_host.ld
+	$(CXX) $(SAN) -no-pie -Wl,-Ttext-segment=0x400000 -Wl,-T,ld/ovl_host.ld $(DEFSYMS) $(GAME_OBJ) $(SHIM_OBJ) $(UNAI_OBJ) $(HOST_OBJ) -lpthread -lm -o $@
+
+$(B)/game/%.o: gamesrc/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(GAME_CF) -MMD -c $< -o $@
+$(B)/ui/%.o: ui/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(GAME_CF) -fexec-charset=UTF-8 -DPORT_HOST_TRACE -MMD -c $< -o $@
+$(B)/shim/%.o: shim/psyq/%.c shim/psyq/port.h
+	@mkdir -p $(dir $@)
+	$(CC) $(SHIM_CF) -c $< -o $@
+$(B)/snd/%.o: snd/%.c snd/spu.h
+	@mkdir -p $(dir $@)
+	$(CC) $(SHIM_CF) -c $< -o $@
+$(B)/unai/gpu.o: pr/plugins/gpulib/gpu.c
+	@mkdir -p $(dir $@); $(CC) $(UNAI_CF) -c $< -o $@
+$(B)/unai/prim.o: pr/plugins/gpulib/prim.c
+	@mkdir -p $(dir $@); $(CC) $(UNAI_CF) -c $< -o $@
+$(B)/unai/glue.o: shim/gpu/glue.c
+	@mkdir -p $(dir $@); $(CC) $(UNAI_CF) -c $< -o $@
+$(B)/unai/gpulib_if.o: pr/plugins/gpu_unai/gpulib_if.cpp
+	@mkdir -p $(dir $@); $(CXX) $(UNAI_CF) -fno-rtti -fno-exceptions -c $< -o $@
+$(B)/unai/old_if.o: pr/plugins/gpu_unai/old/if.cpp
+	@mkdir -p $(dir $@); $(CXX) $(UNAI_CF) -fno-rtti -fno-exceptions -c $< -o $@
+$(B)/host/%.o: host/%.c shim/psyq/port.h
+	@mkdir -p $(dir $@)
+	$(CC) $(HOST_CF) -c $< -o $@
+.PHONY: clean
+clean:
+	rm -rf $(B) dw1_host
+-include $(shell find $(B) -name "*.d" 2>/dev/null)

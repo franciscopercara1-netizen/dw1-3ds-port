@@ -1,0 +1,15 @@
+build/
+gamesrc/
+dw1.3dsx
+dw1.cia
+dw1.elf
+dw1.map
+dw1.smdh
+dw1_host
+dw1_arm
+tools/lrrun/lrrun
+discos/
+*.iso
+*.bin
+*.mcd
+*.cdc

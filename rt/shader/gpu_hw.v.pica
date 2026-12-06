@@ -1,0 +1,29 @@
+; Sombreador de vértices del dibujo con el chip: posición (x, y en píxeles) -> pantalla con la proyección,
+; color (0..255) -> 0..1, coordenadas de textura (en texeles) -> 0..1 con la escala "tcscale".
+.fvec projection[4]
+.fvec tcscale
+.constf consts(0.0, 1.0, 0.003921569, 0.0)
+.alias zeros consts.xxxx
+.alias ones consts.yyyy
+.alias inv255 consts.zzzz
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+
+.alias inpos v0
+.alias inclr v1
+.alias intc v2
+
+.proc main
+	mov r0.xy, inpos.xy
+	mov r0.z, zeros
+	mov r0.w, ones
+	dp4 outpos.x, projection[0], r0
+	dp4 outpos.y, projection[1], r0
+	dp4 outpos.z, projection[2], r0
+	dp4 outpos.w, projection[3], r0
+	mul outclr, inv255, inclr
+	mul outtc0, tcscale, intc
+	end
+.end
